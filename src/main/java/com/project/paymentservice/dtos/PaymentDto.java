@@ -1,4 +1,4 @@
-package com.project.paymentservice.dto;
+package com.project.paymentservice.dtos;
 
 import com.project.paymentservice.models.Payment;
 

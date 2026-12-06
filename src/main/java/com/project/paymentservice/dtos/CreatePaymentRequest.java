@@ -1,4 +1,4 @@
-package com.project.paymentservice.dto;
+package com.project.paymentservice.dtos;
 
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;

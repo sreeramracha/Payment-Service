@@ -1,7 +1,7 @@
-package com.project.paymentservice.service;
+package com.project.paymentservice.services;
 
 
-import com.project.paymentservice.dto.CreatePaymentRequest;
+import com.project.paymentservice.dtos.CreatePaymentRequest;
 import com.project.paymentservice.gateways.GatewayException;
 import com.project.paymentservice.gateways.RazorpayGateway;
 import com.project.paymentservice.models.Payment;

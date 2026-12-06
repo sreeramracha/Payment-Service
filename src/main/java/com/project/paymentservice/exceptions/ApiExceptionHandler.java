@@ -1,4 +1,4 @@
-package com.project.paymentservice.exception;
+package com.project.paymentservice.exceptions;
 
 import com.project.paymentservice.gateways.GatewayException;
 import org.springframework.http.HttpStatus;

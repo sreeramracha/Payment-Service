@@ -1,9 +1,9 @@
-package com.project.paymentservice.controller;
+package com.project.paymentservice.controllers;
 
 
-import com.project.paymentservice.dto.CreatePaymentRequest;
-import com.project.paymentservice.dto.PaymentDto;
-import com.project.paymentservice.service.PaymentService;
+import com.project.paymentservice.dtos.CreatePaymentRequest;
+import com.project.paymentservice.dtos.PaymentDto;
+import com.project.paymentservice.services.PaymentService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
