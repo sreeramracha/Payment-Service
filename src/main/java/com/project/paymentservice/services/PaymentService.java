@@ -2,10 +2,7 @@ package com.project.paymentservice.services;
 
 
 import com.project.paymentservice.dtos.CreatePaymentRequest;
-import com.project.paymentservice.gateways.GatewayException;
-import com.project.paymentservice.gateways.GatewayLink;
-import com.project.paymentservice.gateways.GatewayState;
-import com.project.paymentservice.gateways.RazorpayGateway;
+import com.project.paymentservice.gateways.*;
 import com.project.paymentservice.models.Payment;
 import com.project.paymentservice.models.PaymentStatus;
 import com.project.paymentservice.repositories.PaymentRepo;
@@ -13,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -30,11 +28,11 @@ public class PaymentService {
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
     private final PaymentRepo repo;
-    private final RazorpayGateway gateway;
+    private final GatewayRegistry gateways;
 
-    public PaymentService(PaymentRepo repo, RazorpayGateway gateway) {
+    public PaymentService(PaymentRepo repo, GatewayRegistry gateways) {
         this.repo = repo;
-        this.gateway = gateway;
+        this.gateways = gateways;
     }
 
     public Payment get(String userId, UUID id) {
@@ -43,13 +41,14 @@ public class PaymentService {
     }
 
     // Copies the request into a new row. The status starts as CREATED.
-    private Payment newPayment(String userId, String key, CreatePaymentRequest request) {
+    private Payment newPayment(String userId, String key, CreatePaymentRequest request, PaymentGateway gateway) {
         Payment payment = new Payment();
         payment.setUserId(userId);
         payment.setIdempotencyKey(key);
         payment.setOrderRef(request.orderRef());
         payment.setAmount(request.amount());
-        payment.setCurrency("INR");
+        payment.setCurrency(request.currencyCode());
+        payment.setGateway(gateway.name());
         payment.setDescription(request.description() == null ? "Payment for order " + request.orderRef()
                 : request.description());
         return payment;
@@ -57,11 +56,12 @@ public class PaymentService {
 
     // No database transaction stays open while we wait for the gateway: three short saves.
     public Result create(String userId, String key, CreatePaymentRequest request) {
+        PaymentGateway gateway = gateways.get(request.gatewayName()); // an unknown gateway is a 400, before anything is saved
         Optional<Payment> earlier = repo.findByUserIdAndIdempotencyKey(userId, key);
         if (earlier.isPresent()) {
             return repeat(earlier.get(), request);
         }
-        Payment payment = newPayment(userId, key, request);
+        Payment payment = newPayment(userId, key, request, gateway);
         try {
             payment = repo.saveAndFlush(payment);
         } catch (DataIntegrityViolationException e) {
@@ -83,26 +83,35 @@ public class PaymentService {
         return new Result(repo.save(payment), true);
     }
 
-    // The same key is only the same payment if the order and the amount are the same too.
+    // The same key is only the same payment if the order, the amount, the currency and the gateway are the same too.
     private Result repeat(Payment earlier, CreatePaymentRequest request) {
-        if (earlier.getAmount() != request.amount() || !earlier.getOrderRef().equals(request.orderRef())) {
+        if (earlier.getAmount() != request.amount() || !earlier.getOrderRef().equals(request.orderRef())
+                || !earlier.getCurrency().equals(request.currencyCode())
+                || !earlier.getGateway().equals(request.gatewayName())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "This Idempotency-Key was already used for a different payment");
         }
         return new Result(earlier, false);
     }
 
-    // sync
-    // PENDING -> reconcile
-    // anything else -> reconcilition
+    // Ask the gateway what happened, and move our payment to match. Three things call this: the sync door,
+    // the webhook, and the job. Whoever comes first, the answer is the same, because the gateway is the truth.
     public Payment sync(Payment payment) {
         if (payment.getStatus() != PaymentStatus.PENDING) {
+            return payment; // only a PENDING payment waits for news
+        }
+        GatewayState state = gateways.get(payment.getGateway()).fetchState(payment);
+        if (!apply(payment, state)) {
             return payment;
         }
-        GatewayState state = gateway.fetchState(payment);  // GET API call
-        return apply(payment, state) ? repo.save(payment) : payment;
+        try {
+            return repo.save(payment);
+        } catch (ObjectOptimisticLockingFailureException e) {
+            // Somebody else (the webhook, the job, or another sync) changed this payment while we asked. Their answer wins.
+            log.info("Payment {} was changed by somebody else first. We read it again.", payment.getId());
+            return repo.findById(payment.getId()).orElseThrow();
+        }
     }
-
 
     // Turns the gateway's state into our status. Returns true when our payment changed.
     private boolean apply(Payment payment, GatewayState state) {

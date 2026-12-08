@@ -15,9 +15,10 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 
+
 // Razorpay payment link: POST /v1/payment_links, with the key id and the secret as the login.
 @Component
-public class RazorpayGateway {
+public class RazorpayGateway implements PaymentGateway {
 
     // The two things we need from Razorpay's answer to "make a link".
     private record CreatedLink(String id, @JsonProperty("short_url") String shortUrl) {
@@ -48,6 +49,11 @@ public class RazorpayGateway {
         this.callbackUrl = callbackUrl;
     }
 
+    @Override
+    public String name() {
+        return "RAZORPAY";
+    }
+
     // The same fields as our curl. The reference is our payment id: Razorpay refuses a second link with it.
     private Map<String, Object> body(Payment payment) {
         return Map.of(
@@ -75,6 +81,7 @@ public class RazorpayGateway {
         }
     }
 
+    @Override
     public GatewayLink createLink(Payment payment) {
         CreatedLink link = call(() -> restClient.post().uri("/v1/payment_links").body(body(payment)).retrieve()
                 .body(CreatedLink.class));
@@ -82,10 +89,9 @@ public class RazorpayGateway {
     }
 
     // We ask: what happened to this link? Razorpay answers with the truth, not with a guess.
+    @Override
     public GatewayState fetchState(Payment payment) {
-        LinkAnswer answer = call(() -> restClient
-                .get()
-                .uri("/v1/payment_links/{id}", payment.getGatewayReference())
+        LinkAnswer answer = call(() -> restClient.get().uri("/v1/payment_links/{id}", payment.getGatewayReference())
                 .retrieve().body(LinkAnswer.class));
         String paymentId = answer.payments() == null ? null : answer.payments().stream()
                 .filter(p -> "captured".equals(p.status())).map(LinkPayment::paymentId).findFirst().orElse(null);
